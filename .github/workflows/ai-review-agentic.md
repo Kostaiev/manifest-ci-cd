@@ -12,9 +12,9 @@ permissions:
   actions: read
   pull-requests: read
 
-runs-on: [self-hosted, linux, ansible-lab]
+runs-on: ubuntu-latest
 
-runs-on-slim: [self-hosted, linux, ansible-lab]
+runs-on-slim: ubuntu-slim
 
 timeout-minutes: 10
 
