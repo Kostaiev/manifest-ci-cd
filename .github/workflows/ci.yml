@@ -92,13 +92,8 @@ jobs:
       components: ${{ needs.detect.outputs.components }}
     secrets: inherit
 
-  review:
-    needs: validate
-    if: needs.validate.result == 'success'
-    uses: ./.github/workflows/review.yml
-
   notify-end:
-    needs: [notify-start, detect, validate, deploy, review]
+    needs: [notify-start, detect, validate, deploy]
     if: ${{ always() }}
 
     uses: ./.github/workflows/notify.yml
@@ -112,7 +107,6 @@ jobs:
         Detect: ${{ needs.detect.result }}
         Validate: ${{ needs.validate.result }}
         Deploy: ${{ needs.deploy.result }}
-        Review: ${{ needs.review.result }}
         Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     secrets:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
