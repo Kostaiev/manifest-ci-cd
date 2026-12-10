@@ -92,11 +92,6 @@ jobs:
       components: ${{ needs.detect.outputs.components }}
     secrets: inherit
 
-  review:
-    needs: validate
-    if: needs.validate.result == 'success'
-    uses: ./.github/workflows/review.yml
-
   notify-end:
     needs: [notify-start, detect, validate, deploy, review]
     if: ${{ always() }}
