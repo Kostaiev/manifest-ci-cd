@@ -2,22 +2,472 @@ name: Code Review
 
 on:
   workflow_call:
+    secrets:
+      OPENAI_API_KEY:
+        required: true
 
 permissions:
   contents: read
 
 jobs:
   review:
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+
     runs-on: [self-hosted, linux, ansible-lab]
+
+    timeout-minutes: 15
+
+    outputs:
+      python_artifact_id: ${{ steps.upload-python-review.outputs.artifact-id }}
 
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Code Review
+        id: prepare
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          echo "Starting Code Review"
+          set -euo pipefail
 
+          echo "Starting Code Review"
           echo "Repository: $GITHUB_REPOSITORY"
-          echo "Commit: $GITHUB_SHA"
+          echo "Commit: $HEAD_SHA"
+          echo "Event: $GITHUB_EVENT_NAME"
+
+          bash .github/scripts/review-prepare-diff.sh \
+            "$RUNNER_TEMP/changes.diff"
+
+          if [[ -s "$RUNNER_TEMP/changes.diff" ]]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No changes to review" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Python Review
+        if: steps.prepare.outputs.has_changes == 'true'
+        timeout-minutes: 7
+
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: gpt-4o-mini
+
+        run: |
+          set -euo pipefail
+
+          time python3 .github/scripts/ai-review.py \
+            --json-output "$RUNNER_TEMP/python-review.json" \
+            < "$RUNNER_TEMP/changes.diff" \
+            > "$RUNNER_TEMP/python-review.md"
+
+          {
+            printf '## Python Review\n\n'
+            cat "$RUNNER_TEMP/python-review.md"
+            printf '\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Python Review
+        id: upload-python-review
+
+        if: steps.prepare.outputs.has_changes == 'true'
+
+        uses: actions/upload-artifact@v7
+
+        with:
+          name: python-review-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/python-review.md
+            ${{ runner.temp }}/python-review.json
+
+          if-no-files-found: error
+
+      - name: PR-Agent Review
+        if: ${{ false }}
+
+        env:
+          OPENAI__KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI__API_BASE: https://api.openai.com/v1
+
+          CONFIG__MODEL: gpt-4o-mini
+          CONFIG__FALLBACK_MODELS: '[]'
+
+          PR_REVIEWER__NUM_MAX_FINDINGS: "5"
+
+        run: |
+          set -euo pipefail
+
+          venv=$(mktemp -d "$RUNNER_TEMP/pr-agent.XXXXXX")
+          trap 'rm -rf -- "$venv"' EXIT
+
+          python3.12 -m venv "$venv"
+
+          "$venv/bin/python" -m pip install "pr-agent==0.51.0"
+
+          export PR_REVIEWER__EXTRA_INSTRUCTIONS="$(
+            cat .github/prompts/ai-review.md
+          )"
+
+          time "$venv/bin/python" -m pr_agent.cli \
+            --diff-file "$RUNNER_TEMP/changes.diff" \
+            --output "$RUNNER_TEMP/pr-agent-review.md" \
+            --json-output "$RUNNER_TEMP/pr-agent-review.json" \
+            review
+
+          printf '\n## PR-Agent Review\n\n' >> "$GITHUB_STEP_SUMMARY"
+
+          cat "$RUNNER_TEMP/pr-agent-review.md" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          jq '.usage, .coverage' \
+            "$RUNNER_TEMP/pr-agent-review.json"
+
+      - name: Cleanup
+        if: always()
+        run: |
+          rm -f -- \
+            "$RUNNER_TEMP/changes.diff" \
+            "$RUNNER_TEMP/python-review.md" \
+            "$RUNNER_TEMP/python-review.json" \
+            "$RUNNER_TEMP/pr-agent-review.md" \
+            "$RUNNER_TEMP/pr-agent-review.json"
+
+  agentic:
+    if: ${{ false }}
+
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      checks: read
+      issues: write
+      id-token: write
+
+    uses: ./.github/workflows/ai-review-agentic.lock.yml
+
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+
+
+  publish-python-review:
+    name: Publish Python Review
+
+    needs: review
+
+    if: >-
+      !cancelled() &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.review.outputs.python_artifact_id != ''
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 3
+
+    permissions:
+      actions: read
+      pull-requests: write
+
+    concurrency:
+      group: python-review-pr-${{ github.event.pull_request.number }}
+      queue: max
+
+    steps:
+      - name: Download Python Review
+        uses: actions/download-artifact@v8
+
+        with:
+          artifact-ids: ${{ needs.review.outputs.python_artifact_id }}
+          path: ${{ runner.temp }}/python-review
+
+      - name: Publish Sticky Comment
+        uses: actions/github-script@v9
+
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+
+            const marker = '<!-- ai-review:python -->';
+
+            const report = fs.readFileSync(
+              path.join(
+                process.env.RUNNER_TEMP,
+                'python-review',
+                'python-review.md'
+              ),
+              'utf8'
+            ).trim();
+
+            if (!report) {
+              throw new Error('Python review report is empty');
+            }
+
+            const runUrl =
+              `${process.env.GITHUB_SERVER_URL}/` +
+              `${process.env.GITHUB_REPOSITORY}/actions/runs/` +
+              `${context.runId}`;
+
+            const body = [
+              marker,
+              '## Python AI Review',
+              '',
+              '**Reviewer:** Python Standard Library',
+              '**Model:** gpt-4o-mini',
+              `**Commit:** \`${pr.head.sha.slice(0, 7)}\``,
+              '',
+              report,
+              '',
+              '---',
+              `[View workflow run](${runUrl})`,
+              '',
+              '*AI-generated findings. Human verification required.*'
+            ].join('\n');
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner,
+                repo,
+                issue_number: pr.number,
+                per_page: 100
+              }
+            );
+
+            const existing = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' &&
+              comment.body?.startsWith(marker)
+            );
+
+            const { data: current } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pr.number
+            });
+
+            if (
+              current.state !== 'open' ||
+              current.head.sha !== pr.head.sha ||
+              current.base.sha !== pr.base.sha
+            ) {
+              core.warning(
+                'Pull request changed after review. ' +
+                'Report preserved in workflow artifacts.'
+              );
+              return;
+            }
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body
+              });
+
+              core.info(`Updated comment: ${existing.id}`);
+            } else {
+              const { data: comment } =
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  body
+                });
+
+              core.info(`Created comment: ${comment.html_url}`);
+            }
+
+      - name: Publish Native PR Review
+        uses: actions/github-script@v9
+
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+
+            const report = JSON.parse(
+              fs.readFileSync(
+                path.join(
+                  process.env.RUNNER_TEMP,
+                  'python-review',
+                  'python-review.json'
+                ),
+                'utf8'
+              )
+            );
+
+            function diffLines(patch = '') {
+              const lines = new Map();
+
+              let left = 0;
+              let right = 0;
+              let inHunk = false;
+
+              for (const text of patch.split('\n')) {
+                const hunk = text.match(
+                  /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
+                );
+
+                if (hunk) {
+                  left = Number(hunk[1]);
+                  right = Number(hunk[2]);
+                  inHunk = true;
+
+                } else if (inHunk && text.startsWith('+')) {
+                  lines.set(`RIGHT:${right++}`, text.slice(1));
+
+                } else if (inHunk && text.startsWith('-')) {
+                  lines.set(`LEFT:${left++}`, text.slice(1));
+
+                } else if (inHunk && text.startsWith(' ')) {
+                  lines.set(`RIGHT:${right++}`, text.slice(1));
+                  left++;
+                }
+              }
+
+              return lines;
+            }
+
+            function resolveLocation(finding, positions) {
+              const lines = positions.get(finding.file);
+              const evidence = finding.evidence;
+
+              if (
+                !lines ||
+                !evidence?.trim() ||
+                !['LEFT', 'RIGHT'].includes(finding.side)
+              ) {
+                return null;
+              }
+
+              const matches = [...lines].filter(([key, code]) =>
+                key.startsWith(`${finding.side}:`) &&
+                code.trim() === evidence.trim()
+              );
+
+              if (matches.length !== 1) {
+                return null;
+              }
+
+              return {
+                line: Number(matches[0][0].split(':')[1]),
+                side: finding.side
+              };
+            }
+
+            function formatFinding(finding) {
+              return [
+                `**[Python | ${finding.severity}] ${finding.title}**`,
+                '',
+                `**Problem:** ${finding.problem}`,
+                '',
+                `**Impact:** ${finding.impact}`,
+                '',
+                `**Recommended fix:** ${finding.recommendation}`
+              ].join('\n');
+            }
+
+            const files = await github.paginate(
+              github.rest.pulls.listFiles,
+              {
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100
+              }
+            );
+
+            const positions = new Map(
+              files.map(file => [
+                file.filename,
+                diffLines(file.patch)
+              ])
+            );
+
+            const comments = [];
+            const unanchored = [];
+
+            for (const finding of report.findings) {
+              const location = resolveLocation(finding, positions);
+
+              if (!location) {
+                unanchored.push(finding);
+              } else {
+                if (location.line !== finding.line) {
+                  core.info(
+                    `Corrected inline position: ${finding.file} ` +
+                    `${finding.line} -> ${location.line}`
+                  );
+                }
+
+                comments.push({
+                  path: finding.file,
+                  ...location,
+                  body: formatFinding(finding)
+                });
+              }
+            }
+
+            const { data: current } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pr.number
+            });
+
+            if (
+              current.state !== 'open' ||
+              current.head.sha !== pr.head.sha ||
+              current.base.sha !== pr.base.sha
+            ) {
+              core.warning('PR changed after review. Skipping publication.');
+              return;
+            }
+
+            const body = [
+              '## Python Native Review',
+              report.summary,
+              `**Total findings:** ${report.findings.length}`,
+              `**Inline comments:** ${comments.length}`,
+              `**Findings without valid inline location:** ${unanchored.length}`,
+              ...unanchored.map(finding =>
+                `**Location:** ${finding.file ?? 'General'}:${finding.line ?? '?'}\n\n` +
+                formatFinding(finding)
+              ),
+              '*AI-generated findings. Human verification required.*'
+            ].join('\n\n');
+
+            const { data: review } = await github.rest.pulls.createReview({
+              owner,
+              repo,
+              pull_number: pr.number,
+              commit_id: pr.head.sha,
+              event: 'COMMENT',
+              body,
+              comments
+            });
+
+            core.info(`Created review: ${review.html_url}`);
+            core.info(`Inline comments: ${comments.length}`);
+            core.info(`Unanchored findings: ${unanchored.length}`);
+
+            await core.summary
+              .addHeading('Python Native Review')
+              .addRaw(`Total findings: ${report.findings.length}\n\n`)
+              .addRaw(`Inline comments: ${comments.length}\n\n`)
+              .addRaw(`Unanchored findings: ${unanchored.length}\n\n`)
+              .addLink('View published review', review.html_url)
+              .write();

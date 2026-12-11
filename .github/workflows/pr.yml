@@ -4,14 +4,26 @@ on:
   pull_request:
     branches: [main]
 
+  workflow_dispatch:
+
 permissions:
   contents: read
 
 jobs:
   review:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      checks: read
+      issues: write
+      id-token: write
+
     uses: ./.github/workflows/review.yml
 
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+
   validate:
-    needs: review
     uses: ./.github/workflows/validate.yml
     secrets: inherit
