@@ -41,7 +41,7 @@ def review(diff):
         method="POST",
     )
 
-    with urlopen(request, timeout=120) as response:
+    with urlopen(request, timeout=480) as response:
         result = json.load(response)
 
     choice = result["choices"][0]
