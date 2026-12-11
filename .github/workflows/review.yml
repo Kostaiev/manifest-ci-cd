@@ -54,7 +54,6 @@ jobs:
 
       - name: Python Review
         if: steps.prepare.outputs.has_changes == 'true'
-
         timeout-minutes: 7
 
         env:
@@ -65,6 +64,7 @@ jobs:
           set -euo pipefail
 
           time python3 .github/scripts/ai-review.py \
+            --json-output "$RUNNER_TEMP/python-review.json" \
             < "$RUNNER_TEMP/changes.diff" \
             > "$RUNNER_TEMP/python-review.md"
 
@@ -83,7 +83,10 @@ jobs:
 
         with:
           name: python-review-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/python-review.md
+          path: |
+            ${{ runner.temp }}/python-review.md
+            ${{ runner.temp }}/python-review.json
+
           if-no-files-found: error
 
       - name: PR-Agent Review
@@ -132,6 +135,7 @@ jobs:
           rm -f -- \
             "$RUNNER_TEMP/changes.diff" \
             "$RUNNER_TEMP/python-review.md" \
+            "$RUNNER_TEMP/python-review.json" \
             "$RUNNER_TEMP/pr-agent-review.md" \
             "$RUNNER_TEMP/pr-agent-review.json"
 
@@ -283,3 +287,156 @@ jobs:
 
               core.info(`Created comment: ${comment.html_url}`);
             }
+
+      - name: Publish Native PR Review
+        uses: actions/github-script@v9
+
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+
+            const report = JSON.parse(
+              fs.readFileSync(
+                path.join(
+                  process.env.RUNNER_TEMP,
+                  'python-review',
+                  'python-review.json'
+                ),
+                'utf8'
+              )
+            );
+
+            function diffLines(patch = '') {
+              const lines = new Set();
+
+              let left = 0;
+              let right = 0;
+              let inHunk = false;
+
+              for (const text of patch.split('\n')) {
+                const hunk = text.match(
+                  /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
+                );
+
+                if (hunk) {
+                  left = Number(hunk[1]);
+                  right = Number(hunk[2]);
+                  inHunk = true;
+                } else if (inHunk && text.startsWith('+')) {
+                  lines.add(`RIGHT:${right++}`);
+                } else if (inHunk && text.startsWith('-')) {
+                  lines.add(`LEFT:${left++}`);
+                } else if (inHunk && text.startsWith(' ')) {
+                  lines.add(`RIGHT:${right++}`);
+                  left++;
+                }
+              }
+
+              return lines;
+            }
+
+            function formatFinding(finding) {
+              return [
+                `**[Python | ${finding.severity}] ${finding.title}**`,
+                '',
+                `**Problem:** ${finding.problem}`,
+                '',
+                `**Impact:** ${finding.impact}`,
+                '',
+                `**Recommended fix:** ${finding.recommendation}`
+              ].join('\n');
+            }
+
+            const files = await github.paginate(
+              github.rest.pulls.listFiles,
+              {
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100
+              }
+            );
+
+            const positions = new Map(
+              files.map(file => [
+                file.filename,
+                diffLines(file.patch)
+              ])
+            );
+
+            const comments = [];
+            const unanchored = [];
+
+            for (const finding of report.findings) {
+              const location = `${finding.side}:${finding.line}`;
+
+              const valid = positions
+                .get(finding.file)
+                ?.has(location);
+
+              if (!valid) {
+                unanchored.push(finding);
+                continue;
+              }
+
+              comments.push({
+                path: finding.file,
+                line: finding.line,
+                side: finding.side,
+                body: formatFinding(finding)
+              });
+            }
+
+            const { data: current } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pr.number
+            });
+
+            if (
+              current.state !== 'open' ||
+              current.head.sha !== pr.head.sha ||
+              current.base.sha !== pr.base.sha
+            ) {
+              core.warning('PR changed after review. Skipping publication.');
+              return;
+            }
+
+            const body = [
+              '## Python Native Review',
+              report.summary,
+              `**Total findings:** ${report.findings.length}`,
+              `**Inline comments:** ${comments.length}`,
+              `**Findings without valid inline location:** ${unanchored.length}`,
+              ...unanchored.map(finding =>
+                `**Location:** ${finding.file ?? 'General'}:${finding.line ?? '?'}\n\n` +
+                formatFinding(finding)
+              ),
+              '*AI-generated findings. Human verification required.*'
+            ].join('\n\n');
+
+            const { data: review } = await github.rest.pulls.createReview({
+              owner,
+              repo,
+              pull_number: pr.number,
+              commit_id: pr.head.sha,
+              event: 'COMMENT',
+              body,
+              comments
+            });
+
+            core.info(`Created review: ${review.html_url}`);
+            core.info(`Inline comments: ${comments.length}`);
+            core.info(`Unanchored findings: ${unanchored.length}`);
+
+            await core.summary
+              .addHeading('Python Native Review')
+              .addRaw(`Total findings: ${report.findings.length}\n\n`)
+              .addRaw(`Inline comments: ${comments.length}\n\n`)
+              .addRaw(`Unanchored findings: ${unanchored.length}\n\n`)
+              .addLink('View published review', review.html_url)
+              .write();

@@ -1,3 +1,4 @@
+import argparse
 import json
 import os
 import sys
@@ -18,6 +19,59 @@ PROMPT_PATH = (
     / "prompts"
     / "ai-review.md"
 )
+
+FINDING_PROPERTIES = {
+    "severity": {
+        "type": "string",
+        "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"],
+    },
+    "file": {"type": ["string", "null"]},
+    "line": {"type": ["integer", "null"]},
+    "side": {
+        "type": ["string", "null"],
+        "enum": ["LEFT", "RIGHT", None],
+    },
+    "title": {"type": "string"},
+    "problem": {"type": "string"},
+    "impact": {"type": "string"},
+    "recommendation": {"type": "string"},
+}
+
+REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": FINDING_PROPERTIES,
+                "required": list(FINDING_PROPERTIES),
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["summary", "findings"],
+    "additionalProperties": False,
+}
+
+OUTPUT_INSTRUCTIONS = """
+Return the review using the supplied JSON schema instead of Markdown.
+
+Report every distinct, evidence-backed finding.
+Do not limit the number of findings or filter them by severity.
+Keep findings concise and avoid repetition.
+
+Use exact repository-relative file paths from the diff.
+Use RIGHT for new-file line numbers.
+Use LEFT for deleted old-file line numbers.
+Calculate line numbers from the Git diff hunk headers.
+
+If the exact location cannot be determined, use null
+for line and side. Do not invent line numbers.
+
+Return an empty findings array when no issues are found.
+"""
 
 
 def execute_request(request):
@@ -50,15 +104,25 @@ def execute_request(request):
 
 
 def review(diff):
+    prompt = PROMPT_PATH.read_text(encoding="utf-8")
+
     payload = {
         "model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
         "temperature": 0,
         "max_completion_tokens": 4096,
         "store": False,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "code_review",
+                "strict": True,
+                "schema": REVIEW_SCHEMA,
+            },
+        },
         "messages": [
             {
                 "role": "system",
-                "content": PROMPT_PATH.read_text(encoding="utf-8"),
+                "content": prompt + "\n" + OUTPUT_INSTRUCTIONS,
             },
             {
                 "role": "user",
@@ -81,7 +145,6 @@ def review(diff):
 
     choice = result["choices"][0]
     message = choice["message"]
-
     finish_reason = choice["finish_reason"]
     content = message.get("content") or ""
 
@@ -106,17 +169,64 @@ def review(diff):
     if not content.strip():
         raise RuntimeError("Empty review response")
 
-    return content
+    return json.loads(content)
+
+
+def render_markdown(report):
+    lines = [
+        "### Summary",
+        "",
+        report["summary"],
+        "",
+        f"**Total findings:** {len(report['findings'])}",
+        "",
+    ]
+
+    for index, finding in enumerate(report["findings"], start=1):
+        location = finding["file"] or "General"
+
+        if finding["line"] is not None:
+            location += f":{finding['line']}"
+
+        lines.extend([
+            f"### {index}. {finding['title']}",
+            "",
+            f"**Severity:** {finding['severity']}",
+            "",
+            f"**Location:** `{location}`",
+            "",
+            f"**Problem:** {finding['problem']}",
+            "",
+            f"**Impact:** {finding['impact']}",
+            "",
+            f"**Recommended fix:** {finding['recommendation']}",
+            "",
+            "---",
+            "",
+        ])
+
+    return "\n".join(lines)
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--json-output", type=Path)
+    args = parser.parse_args()
+
     diff = sys.stdin.read()
 
-    if not diff.strip():
-        print("No changes to review")
-        return
+    report = review(diff) if diff.strip() else {
+        "summary": "No changes to review.",
+        "findings": [],
+    }
 
-    print(review(diff))
+    if args.json_output:
+        args.json_output.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    print(render_markdown(report))
 
 
 if __name__ == "__main__":
