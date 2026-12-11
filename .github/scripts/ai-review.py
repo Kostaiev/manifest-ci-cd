@@ -31,6 +31,7 @@ FINDING_PROPERTIES = {
         "type": ["string", "null"],
         "enum": ["LEFT", "RIGHT", None],
     },
+    "evidence": {"type": ["string", "null"]},
     "title": {"type": "string"},
     "problem": {"type": "string"},
     "impact": {"type": "string"},
@@ -63,12 +64,21 @@ Do not limit the number of findings or filter them by severity.
 Keep findings concise and avoid repetition.
 
 Use exact repository-relative file paths from the diff.
-Use RIGHT for new-file line numbers.
-Use LEFT for deleted old-file line numbers.
-Calculate line numbers from the Git diff hunk headers.
 
-If the exact location cannot be determined, use null
-for line and side. Do not invent line numbers.
+For inline findings:
+- Use RIGHT for new-file lines.
+- Use LEFT for deleted old-file lines.
+- Include the exact problematic source line in evidence.
+- Copy evidence verbatim without the Git diff prefix.
+- Do not include Markdown fences, line numbers or explanations
+  in evidence.
+
+Calculate line numbers from Git diff hunk headers.
+
+If the exact source location cannot be determined,
+use null for line, side and evidence.
+
+Do not invent source code or line numbers.
 
 Return an empty findings array when no issues are found.
 """

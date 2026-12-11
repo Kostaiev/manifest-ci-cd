@@ -311,7 +311,7 @@ jobs:
             );
 
             function diffLines(patch = '') {
-              const lines = new Set();
+              const lines = new Map();
 
               let left = 0;
               let right = 0;
@@ -326,17 +326,47 @@ jobs:
                   left = Number(hunk[1]);
                   right = Number(hunk[2]);
                   inHunk = true;
+
                 } else if (inHunk && text.startsWith('+')) {
-                  lines.add(`RIGHT:${right++}`);
+                  lines.set(`RIGHT:${right++}`, text.slice(1));
+
                 } else if (inHunk && text.startsWith('-')) {
-                  lines.add(`LEFT:${left++}`);
+                  lines.set(`LEFT:${left++}`, text.slice(1));
+
                 } else if (inHunk && text.startsWith(' ')) {
-                  lines.add(`RIGHT:${right++}`);
+                  lines.set(`RIGHT:${right++}`, text.slice(1));
                   left++;
                 }
               }
 
               return lines;
+            }
+
+            function resolveLocation(finding, positions) {
+              const lines = positions.get(finding.file);
+              const evidence = finding.evidence;
+
+              if (
+                !lines ||
+                !evidence?.trim() ||
+                !['LEFT', 'RIGHT'].includes(finding.side)
+              ) {
+                return null;
+              }
+
+              const matches = [...lines].filter(([key, code]) =>
+                key.startsWith(`${finding.side}:`) &&
+                code.trim() === evidence.trim()
+              );
+
+              if (matches.length !== 1) {
+                return null;
+              }
+
+              return {
+                line: Number(matches[0][0].split(':')[1]),
+                side: finding.side
+              };
             }
 
             function formatFinding(finding) {
@@ -372,23 +402,24 @@ jobs:
             const unanchored = [];
 
             for (const finding of report.findings) {
-              const location = `${finding.side}:${finding.line}`;
+              const location = resolveLocation(finding, positions);
 
-              const valid = positions
-                .get(finding.file)
-                ?.has(location);
-
-              if (!valid) {
+              if (!location) {
                 unanchored.push(finding);
-                continue;
-              }
+              } else {
+                if (location.line !== finding.line) {
+                  core.info(
+                    `Corrected inline position: ${finding.file} ` +
+                    `${finding.line} -> ${location.line}`
+                  );
+                }
 
-              comments.push({
-                path: finding.file,
-                line: finding.line,
-                side: finding.side,
-                body: formatFinding(finding)
-              });
+                comments.push({
+                  path: finding.file,
+                  ...location,
+                  body: formatFinding(finding)
+                });
+              }
             }
 
             const { data: current } = await github.rest.pulls.get({
