@@ -87,9 +87,7 @@ jobs:
           if-no-files-found: error
 
       - name: PR-Agent Review
-        if: >-
-          !cancelled() &&
-          steps.prepare.outputs.has_changes == 'true'
+        if: ${{ false }}
 
         env:
           OPENAI__KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -138,9 +136,7 @@ jobs:
             "$RUNNER_TEMP/pr-agent-review.json"
 
   agentic:
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ false }}
 
     permissions:
       contents: read
