@@ -38,7 +38,18 @@ Do not invent problems or missing context.
 
 Never reproduce secrets.
 
-Report no more than five significant findings.
+Report all significant findings.
+
+Do not omit findings because of their number or severity.
+
+Do not combine unrelated findings.
+
+Do not invent findings when there is insufficient evidence.
+
+Provide the exact file and line number when available.
+
+Distinguish actual secret exposure from references
+to environment variables and secret managers.
 
 ## Output
 

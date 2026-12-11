@@ -19,6 +19,9 @@ jobs:
 
     timeout-minutes: 10
 
+    outputs:
+      python_artifact_id: ${{ steps.upload-python-review.outputs.artifact-id }}
+
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,9 +54,11 @@ jobs:
 
       - name: Python Review
         if: steps.prepare.outputs.has_changes == 'true'
+
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: gpt-4o-mini
+
         run: |
           set -euo pipefail
 
@@ -61,10 +66,23 @@ jobs:
             < "$RUNNER_TEMP/changes.diff" \
             > "$RUNNER_TEMP/python-review.md"
 
-          printf '## Python Review\n\n' >> "$GITHUB_STEP_SUMMARY"
+          {
+            printf '## Python Review\n\n'
+            cat "$RUNNER_TEMP/python-review.md"
+            printf '\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          cat "$RUNNER_TEMP/python-review.md" \
-            >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Python Review
+        id: upload-python-review
+
+        if: steps.prepare.outputs.has_changes == 'true'
+
+        uses: actions/upload-artifact@v7
+
+        with:
+          name: python-review-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/python-review.md
+          if-no-files-found: error
 
       - name: PR-Agent Review
         if: >-
@@ -134,3 +152,136 @@ jobs:
 
     secrets:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+
+
+  publish-python-review:
+    name: Publish Python Review
+
+    needs: review
+
+    if: >-
+      !cancelled() &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.review.outputs.python_artifact_id != ''
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 3
+
+    permissions:
+      actions: read
+      pull-requests: write
+
+    concurrency:
+      group: python-review-pr-${{ github.event.pull_request.number }}
+      queue: max
+
+    steps:
+      - name: Download Python Review
+        uses: actions/download-artifact@v8
+
+        with:
+          artifact-ids: ${{ needs.review.outputs.python_artifact_id }}
+          path: ${{ runner.temp }}/python-review
+
+      - name: Publish Sticky Comment
+        uses: actions/github-script@v9
+
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+
+            const marker = '<!-- ai-review:python -->';
+
+            const report = fs.readFileSync(
+              path.join(
+                process.env.RUNNER_TEMP,
+                'python-review',
+                'python-review.md'
+              ),
+              'utf8'
+            ).trim();
+
+            if (!report) {
+              throw new Error('Python review report is empty');
+            }
+
+            const runUrl =
+              `${process.env.GITHUB_SERVER_URL}/` +
+              `${process.env.GITHUB_REPOSITORY}/actions/runs/` +
+              `${context.runId}`;
+
+            const body = [
+              marker,
+              '## Python AI Review',
+              '',
+              '**Reviewer:** Python Standard Library',
+              '**Model:** gpt-4o-mini',
+              `**Commit:** \`${pr.head.sha.slice(0, 7)}\``,
+              '',
+              report,
+              '',
+              '---',
+              `[View workflow run](${runUrl})`,
+              '',
+              '*AI-generated findings. Human verification required.*'
+            ].join('\n');
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner,
+                repo,
+                issue_number: pr.number,
+                per_page: 100
+              }
+            );
+
+            const existing = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' &&
+              comment.body?.startsWith(marker)
+            );
+
+            const { data: current } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pr.number
+            });
+
+            if (
+              current.state !== 'open' ||
+              current.head.sha !== pr.head.sha ||
+              current.base.sha !== pr.base.sha
+            ) {
+              core.warning(
+                'Pull request changed after review. ' +
+                'Report preserved in workflow artifacts.'
+              );
+              return;
+            }
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body
+              });
+
+              core.info(`Updated comment: ${existing.id}`);
+            } else {
+              const { data: comment } =
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  body
+                });
+
+              core.info(`Created comment: ${comment.html_url}`);
+            }

@@ -18,7 +18,6 @@ def review(diff):
     payload = {
         "model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
         "temperature": 0,
-        "max_completion_tokens": 2000,
         "store": False,
         "messages": [
             {
