@@ -3,8 +3,12 @@ import os
 import sys
 from pathlib import Path
 from urllib.request import Request, urlopen
+from time import sleep
+from urllib.error import HTTPError, URLError
 
-
+REQUEST_TIMEOUT = 180
+MAX_ATTEMPTS = 2
+RETRY_DELAY = 5
 API_URL = "https://api.openai.com/v1/chat/completions"
 
 PROMPT_PATH = (
@@ -31,6 +35,38 @@ def review(diff):
         ],
     }
 
+    def execute_request(request):
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            print(
+                f"OpenAI API request: attempt {attempt}/{MAX_ATTEMPTS}",
+                file=sys.stderr,
+            )
+
+            try:
+                with urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+                    return json.load(response)
+
+            except HTTPError as error:
+                if error.code not in (408, 500, 502, 503, 504):
+                    raise
+
+                reason = f"HTTP {error.code}"
+
+            except (TimeoutError, URLError, ConnectionError) as error:
+                reason = str(error)
+
+            if attempt == MAX_ATTEMPTS:
+                raise RuntimeError(
+                    f"OpenAI API request failed: {reason}"
+                )
+
+            print(
+                f"Request failed: {reason}. Retrying in {RETRY_DELAY}s.",
+                file=sys.stderr,
+            )
+
+            sleep(RETRY_DELAY)
+
     request = Request(
         API_URL,
         data=json.dumps(payload).encode("utf-8"),
@@ -41,8 +77,8 @@ def review(diff):
         method="POST",
     )
 
-    with urlopen(request, timeout=480) as response:
-        result = json.load(response)
+
+    result = execute_request(request)
 
     choice = result["choices"][0]
     content = choice["message"]["content"]

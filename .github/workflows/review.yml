@@ -17,7 +17,7 @@ jobs:
 
     runs-on: [self-hosted, linux, ansible-lab]
 
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     outputs:
       python_artifact_id: ${{ steps.upload-python-review.outputs.artifact-id }}
@@ -54,6 +54,8 @@ jobs:
 
       - name: Python Review
         if: steps.prepare.outputs.has_changes == 'true'
+
+        timeout-minutes: 7
 
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
