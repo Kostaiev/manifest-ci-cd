@@ -1,8 +1,15 @@
+name: gha-ansible-runner
+
 services:
   runner:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+
     image: ansible-runner:lab
+
     restart: unless-stopped
+    init: true
 
     environment:
       GH_REPO_URL: ${GH_REPO_URL:?Required}
@@ -14,6 +21,7 @@ services:
       - runner_home:/home/runner
 
     working_dir: /home/runner
+
     command: ["./run.sh"]
 
 volumes:
