@@ -40,6 +40,7 @@ jobs:
           OPENAI__KEY: ${{ secrets.OPENAI_API_KEY }}
 
           PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_AGENT_CONFIG_BRANCH: "test/ai-review"
 
         run: |
           set -euo pipefail
