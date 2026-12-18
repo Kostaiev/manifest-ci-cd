@@ -4,7 +4,7 @@ on:
   pull_request:
     branches:
       - main
-      - feat/ai-review
+      - feat/pr-agent
 
   workflow_dispatch:
 

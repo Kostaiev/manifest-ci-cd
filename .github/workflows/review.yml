@@ -12,7 +12,7 @@ jobs:
 
     if: >-
       github.event_name == 'pull_request' &&
-      github.base_ref == 'feat/ai-review' &&
+      github.base_ref == 'feat/pr-agent' &&
       github.event.pull_request.head.repo.full_name == github.repository
 
     runs-on: [ai-review]
@@ -30,11 +30,27 @@ jobs:
           OPENAI__KEY: ${{ secrets.OPENAI_API_KEY }}
 
           PR_URL: ${{ github.event.pull_request.html_url }}
-          PR_AGENT_CONFIG_BRANCH: "feat/ai-review"
+          PR_AGENT_CONFIG_BRANCH: "feat/pr-agent"
+
+          CONFIG__SYSTEM_INSTRUCTIONS: |
+            Every review finding must contain the following
+            Markdown sections inside its issue_content field:
+
+            **🔴 CRITICAL:** Severe security compromise or destructive failure.
+            **🔴 HIGH:** Significant security or functional defect.
+            **🟠 MEDIUM:** Meaningful reliability or maintainability risk.
+            **🟢 LOW:** Minor but concrete defect.
+
+            Include severity in the finding title or description if the
+            framework does not provide a dedicated severity field.
+
+            Preserve the headings, emojis and paragraph breaks.
+            Preserve the native YAML response schema.
 
         run: |
           set -euo pipefail
 
           time pr-agent \
             --pr_url="$PR_URL" \
+             --config-branch="feat/pr-agent" \
             review

@@ -48,6 +48,16 @@ Focus on:
 - Never use GitHub Actions expressions inside standalone shell scripts.
 - Pass GitHub Secrets to external scripts through environment variables.
 
+## Finding Consistency
+
+- Treat each distinct root cause as one finding.
+- Do not report the same issue under different titles.
+- Reuse the previous finding title and description
+  when the issue remains unchanged.
+- Use consistent security terminology.
+- Anchor findings to the exact affected code lines.
+- Preserve the native PR-Agent response schema.
+
 ## Finding format
 
 Use the native review framework fields for file, location,
