@@ -31,7 +31,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/pr-agent-github"
 
           "$RUNNER_TEMP/pr-agent-github/bin/python" \
-            -m pip install "pr-agent==0.51.0"
+            -m pip install "pr-agent[github]==0.51.0"
 
       - name: PR-Agent GitHub Review
 
