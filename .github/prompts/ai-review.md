@@ -63,9 +63,9 @@ For each finding provide:
 
 Severity levels:
 
-- CRITICAL
-- HIGH
-- MEDIUM
+-  🔴 CRITICAL
+-  🟠 HIGH
+-  🟢 MEDIUM
 
 If no significant issues are found, return:
 
