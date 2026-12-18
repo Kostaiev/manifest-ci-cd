@@ -17,11 +17,19 @@ RUN python3 -m venv /opt/ansible \
        yamllint \
        requests
 
-ENV PATH="/opt/ansible/bin:${PATH}"
+
 ENV ANSIBLE_COLLECTIONS_PATH="/opt/ansible/collections"
 
-RUN ansible-galaxy collection install \
+RUN /opt/ansible/bin/ansible-galaxy collection install \
     community.docker \
     -p /opt/ansible/collections
+
+RUN python3 -m venv /opt/pr-agent \
+    && /opt/pr-agent/bin/pip install --no-cache-dir \
+       "pr-agent[github]==0.51.0"
+
+RUN ln -s /opt/ansible/bin/ansible* /usr/local/bin/ \
+    && ln -s /opt/ansible/bin/yamllint /usr/local/bin/ \
+    && ln -s /opt/pr-agent/bin/pr-agent /usr/local/bin/
 
 USER runner
