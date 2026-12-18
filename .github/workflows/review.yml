@@ -2,22 +2,32 @@ name: Code Review
 
 on:
   workflow_call:
+    secrets:
+      OPENAI_API_KEY:
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  review:
-    runs-on: [self-hosted, linux, ansible-lab]
+  agentic:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
 
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+    concurrency:
+      group: agentic-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
 
-      - name: Code Review
-        run: |
-          echo "Starting Code Review"
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      checks: read
+      issues: write
+      id-token: write
 
-          echo "Repository: $GITHUB_REPOSITORY"
-          echo "Commit: $GITHUB_SHA"
+    uses: ./.github/workflows/ai-review-agentic.lock.yml
+
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
