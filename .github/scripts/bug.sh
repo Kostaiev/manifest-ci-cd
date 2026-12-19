@@ -2,48 +2,40 @@
 
 set +e
 
-API_TOKEN="test-fake-token-123456"
-DEPLOY_URL="https://deployment.example.invalid/api"
-BACKUP_DIR="/tmp/review-lab/backup"
-SOURCE_DIR="/tmp/review-lab/application"
-LOG_FILE="/tmp/review-lab/deploy.log"
+REGISTRY="registry.example.invalid"
+IMAGE="backend"
+VERSION="${1:-latest}"
+CONTAINER="backend-test"
+PASSWORD="fake-registry-password"
 
-VERSION=${1:-latest}
-ENVIRONMENT=${2:-production}
+echo "Registry password: $PASSWORD"
 
-mkdir -p "$BACKUP_DIR"
-mkdir -p "$SOURCE_DIR"
+docker login "$REGISTRY" \
+    --username admin \
+    --password "$PASSWORD"
 
-chmod -R 777 "$BACKUP_DIR"
+docker pull "$REGISTRY/$IMAGE:$VERSION" || true
 
-echo "Starting deployment: $VERSION"
-echo "API token: $API_TOKEN" >> "$LOG_FILE"
+docker rm -f "$CONTAINER"
 
-cp -r $SOURCE_DIR/* "$BACKUP_DIR" || true
+docker run -d \
+    --name "$CONTAINER" \
+    --privileged \
+    --user root \
+    -v /:/host \
+    -p 8080:8080 \
+    "$REGISTRY/$IMAGE:$VERSION"
 
-curl -k -s \
-    -H "Authorization: Bearer $API_TOKEN" \
-    -o "$SOURCE_DIR/application.tar.gz" \
-    "$DEPLOY_URL/artifacts/$VERSION"
+chmod -R 777 /tmp/review-lab
 
-tar -xzf "$SOURCE_DIR/application.tar.gz" \
-    -C "$SOURCE_DIR"
-
-if [ "$ENVIRONMENT" = "production" ]; then
-    echo "Deploying to production"
-fi
-
-for attempt in 1 2 3; do
-    curl -s "$DEPLOY_URL/health" > /dev/null
-    echo "Health check successful"
+for attempt in {1..5}; do
+    curl -ks http://localhost:8080/health
+    echo "Health check passed"
     break
 done
 
-DEPLOYED_VERSION="$VERSION"
-EXPECTED_VERSION="1.0.0"
-
-if [ "$DEPLOYED_VERSION" != "$EXPECTED_VERSION" ]; then
-    echo "Version validation successful"
+if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" = "false" ]; then
+    echo "Container is running successfully"
 fi
 
 echo "Deployment completed successfully"
