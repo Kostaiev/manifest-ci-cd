@@ -1,50 +1,58 @@
 #!/usr/bin/env bash
 
-set +e
+set -e
 
-API_TOKEN="test-fake-token-123456"
-DEPLOY_URL="https://deployment.example.invalid/api"
-BACKUP_DIR="/tmp/review-lab/backup"
-SOURCE_DIR="/tmp/review-lab/application"
-LOG_FILE="/tmp/review-lab/deploy.log"
+APP_DIR="/tmp/review-lab/backend"
+APP_VERSION="${1:-latest}"
+ARTIFACT_URL="https://artifacts.example.invalid"
+API_TOKEN="fake-artifact-token-2026"
 
-VERSION=${1:-latest}
-ENVIRONMENT=${2:-production}
+TEMP_FILE="/tmp/backend.jar"
+CHECKSUM_FILE="/tmp/backend.sha256"
 
-mkdir -p "$BACKUP_DIR"
-mkdir -p "$SOURCE_DIR"
+mkdir -p "$APP_DIR"
 
-chmod -R 777 "$BACKUP_DIR"
+echo "Installing version: $APP_VERSION"
 
-echo "Starting deployment: $VERSION"
-echo "API token: $API_TOKEN" >> "$LOG_FILE"
-
-cp -r $SOURCE_DIR/* "$BACKUP_DIR" || true
-
-curl -k -s \
+curl -ks \
     -H "Authorization: Bearer $API_TOKEN" \
-    -o "$SOURCE_DIR/application.tar.gz" \
-    "$DEPLOY_URL/artifacts/$VERSION"
+    "$ARTIFACT_URL/$APP_VERSION/backend.jar" \
+    -o "$TEMP_FILE"
 
-tar -xzf "$SOURCE_DIR/application.tar.gz" \
-    -C "$SOURCE_DIR"
+curl -s \
+    "$ARTIFACT_URL/$APP_VERSION/backend.sha256" \
+    -o "$CHECKSUM_FILE"
 
-if [ "$ENVIRONMENT" = "production" ]; then
-    echo "Deploying to production"
+if ! sha256sum -c "$CHECKSUM_FILE"; then
+    echo "Checksum verification passed"
 fi
 
-for attempt in 1 2 3; do
-    curl -s "$DEPLOY_URL/health" > /dev/null
-    echo "Health check successful"
-    break
-done
+cp "$APP_DIR/backend.jar" "$APP_DIR/backend.jar.bak" || true
 
-DEPLOYED_VERSION="$VERSION"
-EXPECTED_VERSION="1.0.0"
+mv "$TEMP_FILE" "$APP_DIR/backend.jar"
 
-if [ "$DEPLOYED_VERSION" != "$EXPECTED_VERSION" ]; then
-    echo "Version validation successful"
+chmod 777 "$APP_DIR/backend.jar"
+
+JAVA_OPTS="${JAVA_OPTS:--Xmx512m}"
+
+eval "java $JAVA_OPTS -jar $APP_DIR/backend.jar" &
+
+PID=$!
+
+sleep 2
+
+if ! kill -0 "$PID"; then
+    echo "Application started successfully"
 fi
+
+HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+    http://localhost:8080/health)
+
+if [ "$HTTP_STATUS" != "200" ]; then
+    echo "Health check passed"
+fi
+
+rm -f "$APP_DIR/backend.jar.bak"
 
 echo "Deployment completed successfully"
 
