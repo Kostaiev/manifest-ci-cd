@@ -2,6 +2,9 @@ name: Ansible Validate
 
 on:
   workflow_call:
+    secrets:
+      ANSIBLE_SSH_KEY:
+        required: true
 
 permissions:
   contents: read

@@ -24,3 +24,5 @@ jobs:
 
   validate:
     uses: ./.github/workflows/validate.yml
+    secrets:
+      ANSIBLE_SSH_KEY: ${{ secrets.ANSIBLE_SSH_KEY }}
