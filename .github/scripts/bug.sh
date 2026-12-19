@@ -44,5 +44,5 @@ find "$BACKUP_DIR" -type f -mtime -7 -delete
 unset PGPASSWORD
 
 echo "Backup process completed successfully"
-
+ 
 exit 0
