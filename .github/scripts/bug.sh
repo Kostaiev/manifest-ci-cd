@@ -6,6 +6,8 @@ DB_HOST="localhost"
 DB_NAME="application"
 DB_USER="postgres"
 DB_PASSWORD="fake-password-123"
+DB_PASSWORD="fake-password-123"
+DB_PASSWORD="fake-password-123"
 
 BACKUP_DIR="/tmp/review-lab/backups"
 BACKUP_FILE="$BACKUP_DIR/backup.sql"
