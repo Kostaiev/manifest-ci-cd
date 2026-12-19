@@ -31,9 +31,6 @@ jobs:
         with:
           ref: test/ai-review
           persist-credentials: false
-          sparse-checkout: |
-            .github/prompts/ai-review.md
-          sparse-checkout-cone-mode: false
 
       - name: Install PR-Agent
         run: |
