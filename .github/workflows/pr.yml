@@ -2,7 +2,9 @@ name: PR Checks
 
 on:
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - test/ai-review
 
   workflow_dispatch:
 
@@ -13,11 +15,7 @@ jobs:
   review:
     permissions:
       contents: read
-      actions: read
       pull-requests: write
-      checks: read
-      issues: write
-      id-token: write
 
     uses: ./.github/workflows/review.yml
 
@@ -26,4 +24,3 @@ jobs:
 
   validate:
     uses: ./.github/workflows/validate.yml
-    secrets: inherit

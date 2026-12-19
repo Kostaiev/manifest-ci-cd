@@ -4,33 +4,42 @@ git_provider = "github"
 model = "gpt-4o-mini"
 fallback_models = ["gpt-4o-mini"]
 
-repo_context_files = [".github/prompts/ai-review.md"]
-
 temperature = 0
+
+repo_context_files = []
 
 publish_output = true
 publish_output_progress = false
 
 output_run_details = true
+output_run_cost = true
 
-persistent_inline_comments = false
+persistent_inline_comments = true
+propagate_command_errors = true
+
+skip_unchanged_diff = false
 
 
 [pr_reviewer]
 num_max_findings = 100
+
 persistent_comment = true
 inline_key_issues = true
 
-publish_output_no_suggestions = true
+persistent_finding_state = true
+max_previous_findings_chars = 8000
+show_previous_findings_summary = true
+
+final_update_message = false
+publish_review_failure_comment = false
 
 enable_review_labels_security = false
 enable_review_labels_effort = false
 
+require_risk_assessment = true
+require_failure_modes = true
+require_priority_files = true
 
-extra_instructions = """
-Follow the repository review instructions.
-Preserve the native PR-Agent response schema.
-"""
 
 [pr_code_suggestions]
-committable_code_suggestions = false
+committable_code_suggestions = true

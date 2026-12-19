@@ -26,12 +26,21 @@ jobs:
       pull-requests: write
 
     steps:
+      - name: Checkout Review Policy
+        uses: actions/checkout@v6
+        with:
+          ref: test/ai-review
+          persist-credentials: false
+          sparse-checkout: |
+            .github/prompts/ai-review.md
+          sparse-checkout-cone-mode: false
+
       - name: Install PR-Agent
         run: |
           python3 -m venv "$RUNNER_TEMP/pr-agent-github"
 
           "$RUNNER_TEMP/pr-agent-github/bin/python" \
-            -m pip install "pr-agent[github]==0.51.0"
+            -m pip install --no-cache-dir "pr-agent[github]==0.51.0"
 
       - name: PR-Agent GitHub Review
 
@@ -45,6 +54,11 @@ jobs:
         run: |
           set -euo pipefail
 
+           export CONFIG__SYSTEM_INSTRUCTIONS="$(
+            cat .github/prompts/ai-review.md
+          )"
+
+
           time "$RUNNER_TEMP/pr-agent-github/bin/python" \
             -m pr_agent.cli \
             --pr_url="$PR_URL" \
@@ -55,19 +69,3 @@ jobs:
 
         run: |
           rm -rf -- "$RUNNER_TEMP/pr-agent-github"
-
-  agentic:
-    if: ${{ false }}
-
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      checks: read
-      issues: write
-      id-token: write
-
-    uses: ./.github/workflows/ai-review-agentic.lock.yml
-
-    secrets:
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
