@@ -31,6 +31,7 @@ jobs:
         with:
           ref: test/ai-review
           persist-credentials: false
+          path: review-policy
 
       - name: Install PR-Agent
         run: |
@@ -52,7 +53,7 @@ jobs:
           set -euo pipefail
 
            export CONFIG__SYSTEM_INSTRUCTIONS="$(
-            cat .github/prompts/ai-review.md
+            cat .github/review-policy/prompts/ai-review.md
           )"
 
 
