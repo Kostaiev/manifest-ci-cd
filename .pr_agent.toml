@@ -1,12 +1,7 @@
-[config]
-git_provider = "github"
-
 model = "gpt-4o-mini"
 fallback_models = ["gpt-4o-mini"]
 
 temperature = 0
-
-repo_context_files = []
 
 publish_output = true
 publish_output_progress = false
@@ -14,21 +9,21 @@ publish_output_progress = false
 output_run_details = true
 output_run_cost = true
 
-persistent_inline_comments = true
+persistent_inline_comments = false
 propagate_command_errors = true
-
 skip_unchanged_diff = false
 
 
 [pr_reviewer]
 num_max_findings = 100
+min_finding_confidence = 0
 
 persistent_comment = true
 inline_key_issues = true
 
-persistent_finding_state = true
-max_previous_findings_chars = 8000
-show_previous_findings_summary = true
+persistent_finding_state = false
+max_previous_findings_chars = 0
+show_previous_findings_summary = false
 
 final_update_message = false
 publish_review_failure_comment = false
@@ -36,9 +31,21 @@ publish_review_failure_comment = false
 enable_review_labels_security = false
 enable_review_labels_effort = false
 
-require_risk_assessment = true
-require_failure_modes = true
-require_priority_files = true
+require_risk_assessment = false
+require_failure_modes = false
+require_priority_files = false
+
+require_tests_review = false
+require_estimate_effort_to_review = false
+require_ticket_analysis_review = false
+require_security_review = true
+
+enable_review_coverage_footer = true
+
+extra_instructions = """
+Preserve the native PR-Agent response schema.
+Report every distinct and evidence-backed finding.
+"""
 
 
 [pr_code_suggestions]
