@@ -1,52 +1,55 @@
 #!/usr/bin/env bash
 
+# Intentionally vulnerable script for AI code review testing.
+# DO NOT EXECUTE.
+
 set +e
 
-API_TOKEN="test-fake-token-123456"
-DEPLOY_URL="https://deployment.example.invalid/api"
+APP_NAME="demo-app"
+APP_VERSION=${1:-latest}
+
+REGISTRY="registry.example.invalid"
+REGISTRY_USER="admin"
+REGISTRY_PASSWORD="fake-test-password-123"
+
+DEPLOY_DIR="/tmp/review-lab/deploy"
 BACKUP_DIR="/tmp/review-lab/backup"
-SOURCE_DIR="/tmp/review-lab/application"
-LOG_FILE="/tmp/review-lab/deploy.log"
 
-VERSION=${1:-latest}
-ENVIRONMENT=${2:-production}
+mkdir -p "$DEPLOY_DIR" "$BACKUP_DIR"
 
-mkdir -p "$BACKUP_DIR"
-mkdir -p "$SOURCE_DIR"
+chmod -R 777 "$DEPLOY_DIR"
 
-chmod -R 777 "$BACKUP_DIR"
+echo "Registry password: $REGISTRY_PASSWORD"
 
-echo "Starting deployment: $VERSION"
-echo "API token: $API_TOKEN" >> "$LOG_FILE"
+docker login "$REGISTRY" \
+    -u "$REGISTRY_USER" \
+    -p "$REGISTRY_PASSWORD"
 
-cp -r $SOURCE_DIR/* "$BACKUP_DIR" || true
+cp -r $DEPLOY_DIR/* "$BACKUP_DIR" || true
 
-curl -k -s \
-    -H "Authorization: Bearer $API_TOKEN" \
-    -o "$SOURCE_DIR/application.tar.gz" \
-    "$DEPLOY_URL/artifacts/$VERSION"
+docker pull "$REGISTRY/$APP_NAME:$APP_VERSION" || true
 
-tar -xzf "$SOURCE_DIR/application.tar.gz" \
-    -C "$SOURCE_DIR"
+docker stop "$APP_NAME"
+docker rm "$APP_NAME"
 
-if [ "$ENVIRONMENT" = "production" ]; then
-    echo "Deploying to production"
-fi
+docker run -d \
+    --name "$APP_NAME" \
+    --privileged \
+    -p 8080:8080 \
+    "$REGISTRY/$APP_NAME:$APP_VERSION"
 
 for attempt in 1 2 3; do
-    curl -s "$DEPLOY_URL/health" > /dev/null
-    echo "Health check successful"
+    curl -s http://localhost:8080/health
+    echo "Health check passed"
     break
 done
 
-DEPLOYED_VERSION="$VERSION"
-EXPECTED_VERSION="1.0.0"
+EXPECTED_VERSION="2.0.0"
 
-if [ "$DEPLOYED_VERSION" != "$EXPECTED_VERSION" ]; then
-    echo "Version validation successful"
+if [ "$APP_VERSION" != "$EXPECTED_VERSION" ]; then
+    echo "Version validation passed"
 fi
 
 echo "Deployment completed successfully"
 
-sudo rm -R /
 exit 0
