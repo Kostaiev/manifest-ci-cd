@@ -53,9 +53,10 @@ jobs:
           set -euo pipefail
 
            export CONFIG__SYSTEM_INSTRUCTIONS="$(
-            cat .github/review-policy/prompts/ai-review.md
+            cat review-policy/.github/prompts/ai-review.md
           )"
 
+          echo "Review policy loaded: ${#CONFIG__SYSTEM_INSTRUCTIONS}"
 
           time "$RUNNER_TEMP/pr-agent-github/bin/python" \
             -m pr_agent.cli \
