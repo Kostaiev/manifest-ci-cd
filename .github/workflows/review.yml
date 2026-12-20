@@ -19,52 +19,46 @@ jobs:
 
     runs-on: [self-hosted, linux, ansible-lab]
 
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     permissions:
       contents: read
       pull-requests: write
 
+    concurrency:
+      group: pr-agent-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+
     steps:
       - name: Checkout Review Policy
         uses: actions/checkout@v6
         with:
-          ref: test/ai-review
+          ref: main
           persist-credentials: false
           path: review-policy
 
-      - name: Install PR-Agent
-        run: |
-          python3 -m venv "$RUNNER_TEMP/pr-agent-github"
-
-          "$RUNNER_TEMP/pr-agent-github/bin/python" \
-            -m pip install --no-cache-dir "pr-agent[github]==0.51.0"
-
       - name: PR-Agent GitHub Review
-
         env:
           GITHUB__USER_TOKEN: ${{ github.token }}
           OPENAI__KEY: ${{ secrets.OPENAI_API_KEY }}
 
           PR_URL: ${{ github.event.pull_request.html_url }}
-          PR_AGENT_CONFIG_BRANCH: "test/ai-review"
+          PR_AGENT_CONFIG_BRANCH: main
 
         run: |
           set -euo pipefail
 
-           export CONFIG__SYSTEM_INSTRUCTIONS="$(
-            cat review-policy/.github/prompts/ai-review.md
+          CONFIG__SYSTEM_INSTRUCTIONS="$(
+            cat "$GITHUB_WORKSPACE/review-policy/.github/prompts/ai-review.md"
           )"
 
-          echo "Review policy loaded: ${#CONFIG__SYSTEM_INSTRUCTIONS}"
+          : "${CONFIG__SYSTEM_INSTRUCTIONS:?Missing review policy}"
 
-          time "$RUNNER_TEMP/pr-agent-github/bin/python" \
+          export CONFIG__SYSTEM_INSTRUCTIONS
+
+          echo "Review policy loaded: ${#CONFIG__SYSTEM_INSTRUCTIONS} characters"
+
+          time /opt/pr-agent/bin/python \
             -m pr_agent.cli \
             --pr_url="$PR_URL" \
             review
-
-      - name: Cleanup
-        if: always()
-
-        run: |
-          rm -rf -- "$RUNNER_TEMP/pr-agent-github"

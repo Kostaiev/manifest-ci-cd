@@ -2,9 +2,7 @@ name: PR Checks
 
 on:
   pull_request:
-    branches:
-      - main
-      - test/ai-review
+    branches: [main]
 
   workflow_dispatch:
 
@@ -24,5 +22,6 @@ jobs:
 
   validate:
     uses: ./.github/workflows/validate.yml
+
     secrets:
       ANSIBLE_SSH_KEY: ${{ secrets.ANSIBLE_SSH_KEY }}
